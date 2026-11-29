@@ -33,14 +33,18 @@ def main():
             results[r["midi"]] = [f"couldn't read: {e}"]
 
     width = max(len(os.path.relpath(m, folder)) for m in results)
-    clean = 0
+    clean = unreadable = 0
     for m, feats in sorted(results.items()):
         name = os.path.relpath(m, folder)
         if feats:
             print(f"{name:<{width}}  {'; '.join(feats)}")
+            unreadable += feats[0].startswith("couldn't read")
         else:
             clean += 1
-    print(f"\n{clean} of {len(results)} songs use only verified features (safe to build directly).")
+    print(f"\n{clean} of {len(results) - unreadable} songs use only verified features "
+          "(safe to build directly).")
+    if unreadable:
+        print(f"{unreadable} file(s) couldn't be read (listed above). Export them again from VGMTrans.")
 
     # Greedy set cover: fewest songs that together use every untested feature
     remaining = {f for feats in results.values() for f in feats if not f.startswith("couldn't")}

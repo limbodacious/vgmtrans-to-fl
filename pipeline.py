@@ -53,9 +53,10 @@ def newest_input(song=None):
 def find_rips(folder=None):
     """Songs in the rips folder (and its subfolders), newest first.
 
-    VGMTrans names the MIDI after the song and the SF2 after its bank, so they don't
-    share a name. Each MIDI is paired with the .sf2 in the same folder whose file time
-    is closest (they're written together by "Export as MIDI and SF2")."""
+    VGMTrans often names the MIDI after the song and the SF2 after its bank, so they
+    don't always share a name. Each MIDI is paired with the .sf2 in the same folder that
+    has its name, or else the one whose file time is closest (they're written together
+    by "Export as MIDI and SF2")."""
     folder = folder or RIPS_DIR
     mids, sf2s = [], []
     for root, _, files in os.walk(folder):
@@ -70,7 +71,12 @@ def find_rips(folder=None):
     for m in mids:
         mt = os.path.getmtime(m)
         same_dir = [s for s in sf2s if os.path.dirname(s) == os.path.dirname(m)]
-        options = sorted(same_dir or sf2s, key=lambda s: abs(os.path.getmtime(s) - mt))
+        stem = os.path.splitext(os.path.basename(m))[0].lower()
+        # An .sf2 with the song's own name wins (file times reset when rips are copied);
+        # otherwise the one saved closest in time
+        options = sorted(same_dir or sf2s, key=lambda s: (
+            os.path.splitext(os.path.basename(s))[0].lower() != stem,
+            abs(os.path.getmtime(s) - mt)))
         songs.append({
             "midi": m, "song": os.path.splitext(os.path.basename(m))[0],
             "sf2": options[0] if options else None,
@@ -80,11 +86,71 @@ def find_rips(folder=None):
     return sorted(songs, key=lambda r: r["mtime"], reverse=True)
 
 
+# VGMTrans writes the .mid and the .sf2 within seconds of each other. Files saved
+# further apart than this were probably not exported together.
+SF2_GAP_SECONDS = 120
+
+
+def sf2_mismatch_note(midi_path, sf2_path):
+    """A warning if the .sf2 doesn't look like it was exported with this song, else None.
+    A wrong bank often has presets with the same numbers, so nothing else catches it."""
+    try:
+        gap = abs(os.path.getmtime(sf2_path) - os.path.getmtime(midi_path))
+    except OSError:
+        return None
+    if gap <= SF2_GAP_SECONDS:
+        return None
+    if gap < 3600:
+        apart = f"{round(gap / 60)} minutes"
+    elif gap < 2 * 86400:
+        apart = f"{round(gap / 3600)} hours"
+    else:
+        apart = f"{round(gap / 86400)} days"
+    return (f"{os.path.basename(sf2_path)} was saved {apart} apart from "
+            f"{os.path.basename(midi_path)}, so it may be another song's instruments. "
+            "If the previews sound wrong, export the song again with Export as MIDI and SF2.")
+
+
+# The FL Studio version the direct build has been checked against (byte-identical to
+# FL's own MIDI import). FL's project format is undocumented and changes between versions.
+VERIFIED_FL = "21."
+
+
+def fl_version(flp_path):
+    """The FL Studio version that saved a project ("21.2.2.3914"), or None."""
+    import flp
+    try:
+        _, events = flp.read(flp_path)
+    except (OSError, ValueError):
+        return None
+    return next((flp.text(v) for e, v in events if e == 199), None)
+
+
+def fl_version_note(flp_path):
+    """A warning if the project was saved by an FL Studio version that hasn't been checked."""
+    version = fl_version(flp_path)
+    if not version or version.startswith(VERIFIED_FL):
+        return None
+    return (f"Your FL Studio project was saved by FL Studio {version}. The app has only been "
+            f"checked with FL Studio {VERIFIED_FL.rstrip('.')}. If the project doesn't open or "
+            "channels are missing, rebuild it through FL's own import (link below).")
+
+
 def new_run_dir(song):
     safe = re.sub(r"[^\w.-]+", "_", song).strip("_") or "song"
     path = os.path.join(OUTPUT_ROOT, f"{safe}_{datetime.now():%Y-%m-%d_%H%M%S}")
     os.makedirs(path)
     return path
+
+
+def remove_empty_run_dir(out_dir):
+    """After a failed prepare: drop the run folder if nothing useful was written to it."""
+    try:
+        leftovers = [f for f in os.listdir(out_dir) if f != "analysis.txt"]
+        if not leftovers:
+            shutil.rmtree(out_dir)
+    except OSError:
+        pass
 
 
 def inst_key(bank, prog):
@@ -281,8 +347,11 @@ def generate(out_dir):
         lines.append("Heads-up: this song uses things the app hasn't been checked against FL's "
                      "import for yet: " + "; ".join(risks) + ". If anything sounds off, rebuild "
                      "it through FL's import (the app compares the two for you).")
+    fl_note = fl_version_note(SKELETON_PATH)
+    if fl_note:
+        lines.append("Heads-up: " + fl_note)
     return {"out": out_path, "changed": n, "skipped": [], "donor_from": "saved setup",
-            "lines": lines, "risks": risks}
+            "lines": lines, "risks": risks, "fl_note": fl_note}
 
 
 def parse_split(out_dir):
@@ -426,6 +495,7 @@ def build(out_dir, flp_path):
     manifest = _manifest(out_dir)
     out_path = os.path.join(out_dir, f"{manifest['song']}_sforzando.flp")
     result = build_flp.build(flp_path, out_path, manifest["tracks"])
+    result["fl_note"] = fl_version_note(flp_path)
     if not os.path.exists(SKELETON_PATH):
         os.makedirs(os.path.dirname(SKELETON_PATH), exist_ok=True)
         shutil.copyfile(flp_path, SKELETON_PATH)

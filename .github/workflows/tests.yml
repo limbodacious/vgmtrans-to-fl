@@ -1,0 +1,23 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # Standard library only: no pip install needed. The FL byte-match test is
+      # skipped here because the game rips can't be in the repo.
+      - run: python -W error::ResourceWarning -m unittest discover -s tests -v
+      - run: python -m py_compile app.py app_icon.py build_exe.py setup_check.py

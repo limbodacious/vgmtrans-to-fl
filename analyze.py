@@ -25,19 +25,29 @@ def _read_varlen(data, pos):
 
 
 def parse_midi(path):
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     if data[:4] != b"MThd":
-        sys.exit(f"{path} is not a MIDI file")
+        raise ValueError(f"{path} is not a MIDI file")
+    try:
+        return _parse_midi_data(data)
+    except (struct.error, IndexError) as e:  # cut-off or damaged file
+        raise ValueError(f"{path} is damaged (the file ends too early or has bad data)") from e
+
+
+def _parse_midi_data(data):
     hlen = struct.unpack(">I", data[4:8])[0]
     fmt, ntracks, division = struct.unpack(">HHH", data[8:14])
     if division & 0x8000:
-        sys.exit("SMPTE time division is not supported")
+        raise ValueError("SMPTE time division is not supported")
     pos = 8 + hlen
     tracks = []
     for _ in range(ntracks):
         if data[pos:pos + 4] != b"MTrk":
-            sys.exit("Broken MIDI: expected MTrk chunk")
+            raise ValueError("Broken MIDI: expected MTrk chunk")
         tlen = struct.unpack(">I", data[pos + 4:pos + 8])[0]
+        if pos + 8 + tlen > len(data):
+            raise IndexError("track runs past the end of the file")
         tracks.append(_parse_track(data[pos + 8:pos + 8 + tlen]))
         pos += 8 + tlen
     return {"format": fmt, "division": division, "tracks": tracks}
@@ -77,17 +87,21 @@ def _parse_track(data):
 
 def parse_sf2_presets(path):
     """Return {(bank, program): preset name}."""
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     i = data.find(b"phdr")
     if i < 0:
-        sys.exit(f"{path}: no preset list found (not a SoundFont?)")
-    size = struct.unpack("<I", data[i + 4:i + 8])[0]
+        raise ValueError(f"{path}: no preset list found (not a SoundFont?)")
     presets = {}
-    for k in range(size // 38 - 1):  # last record is the terminal 'EOP'
-        rec = data[i + 8 + k * 38: i + 8 + (k + 1) * 38]
-        name = rec[:20].split(b"\0")[0].decode("latin-1")
-        prog, bank = struct.unpack("<HH", rec[20:24])
-        presets[(bank, prog)] = name
+    try:
+        size = struct.unpack("<I", data[i + 4:i + 8])[0]
+        for k in range(size // 38 - 1):  # last record is the terminal 'EOP'
+            rec = data[i + 8 + k * 38: i + 8 + (k + 1) * 38]
+            name = rec[:20].split(b"\0")[0].decode("latin-1")
+            prog, bank = struct.unpack("<HH", rec[20:24])
+            presets[(bank, prog)] = name
+    except struct.error as e:
+        raise ValueError(f"{path} is damaged (the preset list is cut off)") from e
     return presets
 
 
@@ -268,8 +282,11 @@ def main():
     ap.add_argument("sf2")
     ap.add_argument("--json", help="also write the full report as JSON")
     args = ap.parse_args()
-    midi = parse_midi(args.midi)
-    presets = parse_sf2_presets(args.sf2)
+    try:
+        midi = parse_midi(args.midi)
+        presets = parse_sf2_presets(args.sf2)
+    except (OSError, ValueError) as e:
+        sys.exit(f"Error: {e}")
     report = analyze(midi, presets)
     print_report(report, presets, args.midi, args.sf2)
     if args.json:

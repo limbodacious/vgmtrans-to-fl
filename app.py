@@ -6,6 +6,7 @@ remembered for the next time the same instrument shows up, in any song or game.
 
 Run:  python app.py      (or double-click start.bat)
 """
+import html
 import os
 import subprocess
 import sys
@@ -284,6 +285,7 @@ class PickPage(Page):
         super().__init__("Pick a song", "Songs you export from VGMTrans show up here by themselves.")
         self.app = app
         self.rips, self.seen = [], None
+        self.showing_sf2_note = False
 
         # song list
         self.songs = QListWidget()
@@ -291,6 +293,7 @@ class PickPage(Page):
         self.songs.currentRowChanged.connect(self.song_selected)
         self.songs.itemDoubleClicked.connect(lambda _: self.start())
         self.sf2_combo = QComboBox()
+        self.sf2_combo.currentIndexChanged.connect(self.sf2_changed)
         self.sf2_row = QWidget()
         sr = QHBoxLayout(self.sf2_row)
         sr.setContentsMargins(0, 0, 0, 0)
@@ -414,7 +417,21 @@ class PickPage(Page):
         if ok and not has_sf2:
             self.status.setText(f"<span style='color:{ORANGE}'>This song's instrument file (.sf2) is "
                                 "missing. Export it again with <b>Export as MIDI and SF2</b>.</span>")
+        else:
+            self.sf2_changed()
         self.go_btn.setEnabled(ok and has_sf2)
+
+    def sf2_changed(self, *_):
+        """Warn when the chosen .sf2 wasn't saved together with the song."""
+        i = self.songs.currentRow()
+        sf2 = self.sf2_combo.currentData()
+        note = (pipeline.sf2_mismatch_note(self.rips[i]["midi"], sf2)
+                if 0 <= i < len(self.rips) and sf2 else None)
+        if note:
+            self.status.setText(f"<span style='color:{ORANGE}'>{html.escape(note)}</span>")
+        elif self.showing_sf2_note:  # don't wipe other messages, like "New song found"
+            self.status.setText("")
+        self.showing_sf2_note = bool(note)
 
     def start(self):
         i = self.songs.currentRow()
@@ -442,6 +459,8 @@ class PickPage(Page):
         self.progress.hide()
         self.status.setText("")
         self.go_btn.setEnabled(True)
+        if self.app.run_dir:
+            pipeline.remove_empty_run_dir(self.app.run_dir)
         self.app.error("That song couldn't be read",
                        "Try exporting it again from VGMTrans with Export as MIDI and SF2.", msg)
 
@@ -897,6 +916,8 @@ class DonePage(Page):
                             + "; ".join(res["risks"]) + "). It's probably fine. If anything sounds off, "
                             "use the link below to rebuild it through FL's own import; the app will "
                             "compare the two for you.")
+        if res.get("fl_note"):
+            warnings.append(res["fl_note"])
         check = res.get("check")
         if check is not None:
             if check:

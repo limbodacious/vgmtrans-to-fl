@@ -35,7 +35,8 @@ def _varint(n):
 
 
 def read(path):
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     if data[:4] != b"FLhd":
         raise ValueError("not an FL Studio project")
     hlen = struct.unpack("<I", data[4:8])[0]

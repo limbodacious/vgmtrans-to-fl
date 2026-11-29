@@ -46,9 +46,17 @@ def _chunks(data, start, end):
 
 
 def load_sf2(path):
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     if data[:4] != b"RIFF" or data[8:12] != b"sfbk":
-        sys.exit(f"{path} is not a SoundFont 2 file")
+        raise ValueError(f"{path} is not a SoundFont 2 file")
+    try:
+        return _parse_sf2_data(data)
+    except (KeyError, struct.error, IndexError) as e:  # missing parts, cut-off file
+        raise ValueError(f"{path} is damaged (parts of the SoundFont are missing)") from e
+
+
+def _parse_sf2_data(data):
     lists = {}
     for tag, start, size in _chunks(data, 12, len(data)):
         if tag == b"LIST":
@@ -253,7 +261,11 @@ def main():
     ap.add_argument("--only", help="comma-separated program numbers (bank 0)")
     args = ap.parse_args()
     only = {(0, int(x)) for x in args.only.split(",")} if args.only else None
-    for p, path in convert(args.sf2, args.out_dir, only):
+    try:
+        made = convert(args.sf2, args.out_dir, only)
+    except (OSError, ValueError) as e:
+        sys.exit(f"Error: {e}")
+    for p, path in made:
         print(f"{p['name']:<22} -> {path}")
 
 

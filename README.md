@@ -67,7 +67,11 @@ on that page builds it both ways and compares them.
 
 Before trusting a new game, run `python check.py`: it lists which songs in `rips` use
 features that haven't been verified, and the fewest songs to rebuild through FL's
-import to cover all of them.
+import to cover all of them. Files it can't read are listed and skipped.
+
+The direct build has only been checked with FL Studio 21. If your FL project was saved
+by another version, the Done page warns you. The song page also warns when the `.sf2`
+wasn't saved at the same time as the song (it may be another song's instruments).
 
 ## Where things are saved
 
@@ -94,6 +98,17 @@ The app's steps are also available as scripts (standard library only, no PySide6
 | `python build_flp.py PROJECT.flp [OUTPUT_FOLDER]` | Switch every MIDI Out channel to sforzando |
 | `python analyze.py SONG.mid BANK.sf2` | Print which instrument plays on which channel, and when it switches |
 | `python sf2sfz.py BANK.sf2 OUT_DIR [--only 1,2,48]` | Convert SF2 presets to `.sfz` |
+
+## Tests
+
+```
+python -m unittest discover -s tests -v
+```
+
+Standard library only. The tests make their own small MIDI and SF2 files, so no game
+files are needed; they also run on GitHub for every push. If `rips/` has songs that you
+also imported in FL (saved in `input/` under the song's name), one more test rebuilds
+each of them and checks the result is byte-identical to FL's import.
 
 ## Notes
 

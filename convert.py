@@ -28,8 +28,15 @@ def main():
     else:
         sys.exit(__doc__)
 
+    note = pipeline.sf2_mismatch_note(midi_path, sf2_path)
+    if note:
+        print(f"WARNING - {note}")
     out_dir = pipeline.new_run_dir(os.path.splitext(os.path.basename(midi_path))[0])
-    state = pipeline.prepare(midi_path, sf2_path, out_dir)
+    try:
+        state = pipeline.prepare(midi_path, sf2_path, out_dir)
+    except (OSError, ValueError) as e:
+        pipeline.remove_empty_run_dir(out_dir)
+        sys.exit(f"Error: {e}")
     names = {i["key"]: i["remembered"] for i in state["instruments"] if i["remembered"]}
     result = pipeline.finalize(out_dir, names)
 
