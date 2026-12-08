@@ -34,3 +34,6 @@ handoff.md
 build/
 dist/
 *.spec
+
+# Git backups (bundles)
+*.bundle
